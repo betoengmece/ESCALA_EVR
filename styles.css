@@ -669,7 +669,8 @@ body.sync-pending .main {
   overflow-wrap: anywhere;
 }
 
-#rotation-dialog {
+#rotation-dialog,
+#excel-copy-dialog {
   width: min(420px, calc(100% - 32px));
   padding: 20px;
   border: 1px solid var(--line);
@@ -677,11 +678,13 @@ body.sync-pending .main {
   color: inherit;
 }
 
-#rotation-dialog::backdrop {
+#rotation-dialog::backdrop,
+#excel-copy-dialog::backdrop {
   background: rgb(21 32 42 / 55%);
 }
 
-#rotation-dialog h2 {
+#rotation-dialog h2,
+#excel-copy-dialog h2 {
   margin: 0 0 12px;
 }
 
@@ -691,10 +694,24 @@ body.sync-pending .main {
   padding: 0;
 }
 
-#rotation-dialog form {
+#rotation-dialog form,
+#excel-copy-dialog form {
   display: flex;
   justify-content: flex-end;
+  gap: 8px;
   margin-top: 16px;
+}
+
+#excel-copy-dialog textarea {
+  width: 100%;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 8px;
+  resize: vertical;
+}
+
+#excel-copy-status:empty {
+  display: none;
 }
 
 .date-cell {

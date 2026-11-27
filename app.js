@@ -1,4 +1,4 @@
-const APP_VERSION = "2026.11.27.6";
+const APP_VERSION = "2026.11.27.7";
 const versionLabel = document.getElementById("app-version");
 if (versionLabel) versionLabel.textContent = `v${APP_VERSION}`;
 
@@ -84,6 +84,7 @@ const els = {
   undoAction: document.getElementById("undo-action"),
   exportData: document.getElementById("export-data"),
   exportCsv: document.getElementById("export-csv"),
+  copyExcel: document.getElementById("copy-excel"),
   importData: document.getElementById("import-data"),
   syncStatus: document.getElementById("sync-status"),
   syncPull: document.getElementById("sync-pull"),
@@ -2661,9 +2662,13 @@ function formatNameForCsv(name) {
     .replace(/(^|\s|-|')(\p{L})/gu, (match, separator, letter) => `${separator}${letter.toLocaleUpperCase("pt-BR")}`);
 }
 
-function escapeCsvCell(value) {
+function safeSpreadsheetText(value) {
   const raw = String(value ?? "");
-  const text = /^\s*[=+@-]/.test(raw) || /^[\t\r\n]/.test(raw) ? `'${raw}` : raw;
+  return /^\s*[=+@-]/.test(raw) || /^[\t\r\n]/.test(raw) ? `'${raw}` : raw;
+}
+
+function escapeCsvCell(value) {
+  const text = safeSpreadsheetText(value);
   if (!/[;"\n\r]/.test(text)) return text;
   return `"${text.replace(/"/g, '""')}"`;
 }
@@ -2846,10 +2851,11 @@ function csvValidationIssues(monthKeys) {
   return { errors: [...new Set(errors)], warnings: [...new Set(warnings)] };
 }
 
-async function exportMonthCsv() {
+async function exportMonthCsv(deliver = downloadValidatedMonthCsv) {
   if (scheduleActionBusy) return;
   scheduleActionBusy = true;
   if (els.exportCsv) els.exportCsv.disabled = true;
+  if (els.copyExcel) els.copyExcel.disabled = true;
   const selectedKey = monthKey();
   try {
     await refreshCloudRestrictions();
@@ -2865,26 +2871,71 @@ async function exportMonthCsv() {
     if (syncMeta.observedVersion !== syncMeta.version) issues.warnings.unshift("A versão da nuvem é diferente da versão local. A escala não foi baixada automaticamente; confira antes de usar esta cópia.");
     if (syncMeta.dirty) issues.warnings.unshift("Há alterações locais ainda não enviadas à nuvem. O CSV usará a escala deste aparelho.");
     if (issues.warnings.length && !confirm(`Pendências encontradas:\n\n${issues.warnings.join("\n")}\n\nExportar mesmo assim?`)) return;
-    downloadValidatedMonthCsv();
+    deliver();
   } catch (error) {
-    alert(`Exportação interrompida: não foi possível atualizar e validar os dados. Nenhum CSV foi gerado. ${error.message || error}`);
+    const result = deliver === downloadValidatedMonthCsv ? "Nenhum CSV foi gerado." : "Nenhum dado foi copiado.";
+    alert(`Não foi possível preparar a escala. ${result} ${error.message || error}`);
   } finally {
     scheduleActionBusy = false;
     if (els.exportCsv) els.exportCsv.disabled = false;
+    if (els.copyExcel) els.copyExcel.disabled = false;
   }
 }
 
-function downloadValidatedMonthCsv() {
-  const selectedMonth = new Date(currentDate.getFullYear(), currentDate.getMonth(), 1);
-  const selectedMonthLabel = selectedMonth.toLocaleDateString("pt-BR", { month: "long", year: "numeric" });
-  const shouldExport = confirm(
+function confirmExportVacationCheck() {
+  const selectedMonthLabel = currentDate.toLocaleDateString("pt-BR", { month: "long", year: "numeric" });
+  return confirm(
     `Antes de exportar a escala de ${selectedMonthLabel}, confira as férias do mês no SA3.\n\nDeseja continuar com a exportação?`,
   );
-  if (!shouldExport) return;
-  const monthKeys = Array.from({ length: daysInMonth(selectedMonth) }, (_, index) => {
-    const day = new Date(selectedMonth.getFullYear(), selectedMonth.getMonth(), index + 1);
-    return dateKey(day);
-  });
+}
+
+function spreadsheetDateCells(key) {
+  const date = new Date(`${key}T12:00:00`);
+  const label = (unit, format) => {
+    const value = date.toLocaleDateString("pt-BR", { [unit]: format }).replace(".", "");
+    return value[0].toLocaleUpperCase("pt-BR") + value.slice(1);
+  };
+  return [date.getFullYear(), label("month", "long"), date.getDate(), label("weekday", "short")];
+}
+
+function buildExcelClipboardRows(monthKeys) {
+  const plan24 = buildTwoColumnCsv24Plan(monthKeys);
+  const plan12 = buildStableCsvShiftPlan(monthKeys, "12x36", "12x36", 5);
+  const commercial = buildStableCsvShiftPlan(monthKeys, "Comercial", "Comercial", 7);
+  const restrictions = buildCsvRestrictionPlan(monthKeys);
+  if (plan12.headers.length > 5 || commercial.headers.length > 7) {
+    throw new Error("As alocações do mês ultrapassam as colunas disponíveis no modelo do Excel.");
+  }
+  return monthKeys.map((key) => [
+    ...spreadsheetDateCells(key),       // B–E
+    ...plan24.cellsFor(key), "",       // F–H
+    ...plan12.cellsFor(key),           // I–M
+    ...commercial.cellsFor(key),       // N–T
+    ...restrictions.cellsFor(key),     // U em diante
+  ]);
+}
+
+function formatExcelClipboard(rows) {
+  return rows.map((row) => row.map((value) => {
+    const text = safeSpreadsheetText(value).replace(/[\t\r\n]+/g, " ");
+    return text.includes('"') ? `"${text.replace(/"/g, '""')}"` : text;
+  }).join("\t")).join("\n");
+}
+
+function openExcelClipboard() {
+  if (!confirmExportVacationCheck()) return;
+  const rows = buildExcelClipboardRows(getMonthKeys());
+  const text = document.getElementById("excel-copy-text");
+  text.value = formatExcelClipboard(rows);
+  document.getElementById("excel-copy-status").textContent = "";
+  document.getElementById("excel-copy-dialog").showModal();
+  text.focus();
+  text.select();
+}
+
+function downloadValidatedMonthCsv() {
+  if (!confirmExportVacationCheck()) return;
+  const monthKeys = getMonthKeys();
   let plan24;
   try {
     plan24 = buildTwoColumnCsv24Plan(monthKeys);
@@ -2895,9 +2946,9 @@ function downloadValidatedMonthCsv() {
   const plan12 = buildStableCsvShiftPlan(monthKeys, "12x36", "12x36", 1);
   const planCommercial = buildStableCsvShiftPlan(monthKeys, "Comercial", "Comercial", 0);
   const planRestrictions = buildCsvRestrictionPlan(monthKeys);
-  const headers = [...plan24.headers, ...plan12.headers, ...planCommercial.headers, ...planRestrictions.headers];
+  const headers = ["Ano", "Mês", "Dia", "Dia da semana", ...plan24.headers, ...plan12.headers, ...planCommercial.headers, ...planRestrictions.headers];
   const rows = monthKeys.map((key) => {
-    return [...plan24.cellsFor(key), ...plan12.cellsFor(key), ...planCommercial.cellsFor(key), ...planRestrictions.cellsFor(key)];
+    return [...spreadsheetDateCells(key), ...plan24.cellsFor(key), ...plan12.cellsFor(key), ...planCommercial.cellsFor(key), ...planRestrictions.cellsFor(key)];
   });
 
   const csv = [headers, ...rows].map((row) => row.map(escapeCsvCell).join(";")).join("\r\n");
@@ -2905,7 +2956,7 @@ function downloadValidatedMonthCsv() {
   const link = document.createElement("a");
   const url = URL.createObjectURL(blob);
   link.href = url;
-  link.download = `escala-evr-${monthKey(selectedMonth)}.csv`;
+  link.download = `escala-evr-${monthKey()}.csv`;
   document.body.appendChild(link);
   link.click();
   link.remove();
@@ -3192,7 +3243,7 @@ let scheduleActionBusy = false;
 async function withCurrentRestrictions(action) {
   if (scheduleActionBusy) return;
   scheduleActionBusy = true;
-  const buttons = [els.autoFill, els.validateSchedule, els.completeSchedule, els.exportCsv].filter(Boolean);
+  const buttons = [els.autoFill, els.validateSchedule, els.completeSchedule, els.exportCsv, els.copyExcel].filter(Boolean);
   const previousDisabled = buttons.map((button) => button.disabled);
   buttons.forEach((button) => { button.disabled = true; });
   const label = document.getElementById("restriction-sync-status");
@@ -4145,7 +4196,20 @@ els.checkScale.addEventListener("click", () => {
   renderAll();
 });
 els.exportData.addEventListener("click", exportBackup);
-els.exportCsv?.addEventListener("click", exportMonthCsv);
+els.exportCsv?.addEventListener("click", () => exportMonthCsv());
+els.copyExcel?.addEventListener("click", () => exportMonthCsv(openExcelClipboard));
+document.getElementById("excel-copy-confirm")?.addEventListener("click", async () => {
+  const text = document.getElementById("excel-copy-text");
+  const status = document.getElementById("excel-copy-status");
+  try {
+    await navigator.clipboard.writeText(text.value);
+    status.textContent = "Copiado. Cole na coluna B do Excel.";
+  } catch {
+    text.focus();
+    text.select();
+    status.textContent = "Texto selecionado. Use Ctrl+C ou ⌘C para copiar.";
+  }
+});
 els.importData.addEventListener("click", () => els.importFile.click());
 els.importFile.addEventListener("change", (event) => importBackupFile(event.target.files[0]));
 els.syncPull?.addEventListener("click", pullFromCloud);

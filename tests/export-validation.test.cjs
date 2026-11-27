@@ -5,7 +5,7 @@ const vm = require('node:vm');
 const source = fs.readFileSync(require('node:path').join(__dirname, '../app.js'), 'utf8');
 test('spreadsheet formulas are exported as text, with CSV escaping preserved', () => {
   const ctx = vm.createContext({});
-  vm.runInContext(source.slice(source.indexOf('function escapeCsvCell('), source.indexOf('function uniqueAssignedPeople(')), ctx);
+  vm.runInContext(source.slice(source.indexOf('function safeSpreadsheetText('), source.indexOf('function uniqueAssignedPeople(')), ctx);
   assert.equal(ctx.escapeCsvCell('=1+1'), "'=1+1");
   assert.equal(ctx.escapeCsvCell('Ana; "Maria"'), '"Ana; ""Maria"""');
   assert.equal(ctx.escapeCsvCell('Ana'), 'Ana');
@@ -151,4 +151,24 @@ test("D1 downloads without prompting and retains the replaced schedule for undo"
   vm.runInContext(source.slice(source.indexOf('function undoLastChange('), source.indexOf('function normalizeLoadedState(')), h.ctx);
   h.ctx.undoLastChange();
   assert.equal(JSON.stringify(h.ctx.state), originalState);
+});
+
+test('Excel copy maps dates, hidden slots and shifts to the printed model', () => {
+  const plan = (...cells) => ({ headers: cells, cellsFor: () => cells });
+  const fill = (slots, ...values) => plan(...values, ...Array(slots - values.length).fill(''));
+  const context = vm.createContext({
+    buildTwoColumnCsv24Plan: () => plan('Gabriel', 'Breno L.'),
+    buildStableCsvShiftPlan: (_, shift, name, count) => shift === '12x36'
+      ? fill(count, 'Andrade')
+      : fill(count, 'Adalberto', 'Omar'),
+    buildCsvRestrictionPlan: () => plan('Ricardo: Férias'),
+  });
+  vm.runInContext(source.slice(source.indexOf('function safeSpreadsheetText('), source.indexOf('function escapeCsvCell(')), context);
+  vm.runInContext(source.slice(source.indexOf('function spreadsheetDateCells('), source.indexOf('function openExcelClipboard(')), context);
+  const rows = context.buildExcelClipboardRows(['2027-01-01']);
+  const cells = context.formatExcelClipboard(rows).split('\t');
+  assert.deepEqual(cells.slice(0, 8), ['2027', 'Janeiro', '1', 'Sex', 'Gabriel', 'Breno L.', '', 'Andrade']);
+  assert.deepEqual(cells.slice(8, 14), ['', '', '', '', 'Adalberto', 'Omar']);
+  assert.equal(cells[19], 'Ricardo: Férias');
+  assert.equal(context.formatExcelClipboard([['=5+1', 'Nota\tsem quebra\naqui']]), "'=5+1\tNota sem quebra aqui");
 });

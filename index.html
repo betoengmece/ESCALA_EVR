@@ -4,7 +4,7 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Escala EVR</title>
-    <link rel="stylesheet" href="styles.css?v=20261127-5" />
+    <link rel="stylesheet" href="styles.css?v=20261127-7" />
   </head>
   <body>
     <div class="app-shell">
@@ -43,6 +43,7 @@
           <button id="check-scale" class="secondary-action">Conferir escala</button>
           <button id="export-data" class="secondary-action">Salvar backup</button>
           <button id="export-csv" class="secondary-action">Exportar CSV do mês</button>
+          <button id="copy-excel" class="secondary-action" type="button">Copiar para Excel</button>
           <button id="import-data" class="secondary-action">Carregar backup</button>
           <div class="sync-box">
             <a href="ferias.html" target="_blank" rel="noopener">Férias da equipe</a>
@@ -248,9 +249,20 @@
       </form>
     </dialog>
 
+    <dialog id="excel-copy-dialog" aria-labelledby="excel-copy-title">
+      <h2 id="excel-copy-title">Copiar para Excel</h2>
+      <p>Cole na coluna B, na linha do primeiro dia do mês. A cópia já inclui ano, mês, dia e dia da semana.</p>
+      <textarea id="excel-copy-text" aria-label="Dados da escala para colar no Excel" rows="5" readonly wrap="off"></textarea>
+      <p id="excel-copy-status" role="status"></p>
+      <form method="dialog">
+        <button type="submit" class="dialog-secondary">Fechar</button>
+        <button id="excel-copy-confirm" type="button" class="primary-action">Copiar dados</button>
+      </form>
+    </dialog>
+
     <script src="legacy-data.js"></script>
     <script src="initial-state.js"></script>
     <script src="cloud-config.js?v=1"></script>
-    <script src="app.js?v=20261127-6"></script>
+    <script src="app.js?v=20261127-7"></script>
   </body>
 </html>
