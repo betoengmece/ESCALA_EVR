@@ -1,4 +1,4 @@
-const APP_VERSION = "2026.11.26.1";
+const APP_VERSION = "2026.11.27.2";
 const versionLabel = document.getElementById("app-version");
 if (versionLabel) versionLabel.textContent = `v${APP_VERSION}`;
 
@@ -27,6 +27,10 @@ const RESTRICTION_TYPES = ["Férias", "Curso", "Atestado", "Outro impedimento"];
 const EMPTY_SLOT_ID = "vazio";
 const LEGACY_CSV_IMPORT_KEY = "csv-escala-2025-08-v1";
 const REPORT_START_KEY = "2026-04-01";
+const UPDATED_PERSON_NAMES = {
+  "c65c44d4-ac49-42f3-9759-e15a199c8715": "BRUNO A.",
+  "c4f3919b-8794-4b47-be4d-f78954759557": "BRENO L.",
+};
 
 const defaultState = {
   people: [
@@ -119,11 +123,17 @@ const els = {
   holidayList: document.getElementById("holiday-list"),
 };
 
+function applyUpdatedPersonNames(people) {
+  return people.map((person) => Object.hasOwn(UPDATED_PERSON_NAMES, person.id)
+    ? { ...person, name: UPDATED_PERSON_NAMES[person.id] }
+    : person);
+}
+
 function loadState() {
   const saved = localStorage.getItem(STORAGE_KEY);
   const initialState = window.INITIAL_ESCALA_STATE || defaultState;
   const loaded = saved ? JSON.parse(saved) : structuredClone(initialState);
-  loaded.people ||= [];
+  loaded.people = applyUpdatedPersonNames(loaded.people || []);
   const isInitialDemoTeam =
     loaded.people.length === 6 && ["p1", "p2", "p3", "p4", "p5", "p6"].every((id) => loaded.people.some((person) => person.id === id));
   if (isInitialDemoTeam) {
@@ -290,7 +300,7 @@ function normalizeLoadedState(value) {
     return text;
   };
   const loaded = {
-    people: Array.isArray(value?.people) ? value.people : [],
+    people: Array.isArray(value?.people) ? applyUpdatedPersonNames(value.people) : [],
     assignments: value?.assignments && typeof value.assignments === "object" ? value.assignments : {},
     fixedAssignments: value?.fixedAssignments && typeof value.fixedAssignments === "object" ? value.fixedAssignments : {},
     monthlyShifts: value?.monthlyShifts && typeof value.monthlyShifts === "object" ? value.monthlyShifts : {},
@@ -388,9 +398,10 @@ function legacySlug(value) {
 }
 
 const legacyPersonAliases = {
-  BRUNO: "BRUNO LIMA",
-  DOUGLAS: "DOUGLAS PEREIRA",
-  GABRIEL: "GABRIEL SANTOS",
+  BRUNO: ["BRUNO LIMA", "BRUNO A."],
+  BRENO: ["BRENO L."],
+  DOUGLAS: ["DOUGLAS PEREIRA"],
+  GABRIEL: ["GABRIEL SANTOS"],
 };
 
 function findLegacyPersonByName(name) {
@@ -398,7 +409,7 @@ function findLegacyPersonByName(name) {
   const alias = legacyPersonAliases[normalized];
   return state.people.find((person) => {
     const personName = normalizeLegacyText(person.name);
-    return personName === normalized || (alias && personName === alias);
+    return personName === normalized || alias?.includes(personName);
   });
 }
 
@@ -465,7 +476,7 @@ function removeDemoOnlyPeopleBeforeLegacyImport(legacyPeople) {
   if (!hasOnlyDemoPeople) return;
 
   const legacyNames = new Set(legacyPeople.map((person) => normalizeLegacyText(person.name)));
-  Object.values(legacyPersonAliases).forEach((alias) => legacyNames.add(alias));
+  Object.values(legacyPersonAliases).flat().forEach((alias) => legacyNames.add(alias));
   state.people = state.people.filter((person) => legacyNames.has(normalizeLegacyText(person.name)));
 }
 
@@ -849,21 +860,40 @@ function holidayLabelsForDay(key) {
   return labels;
 }
 
-function restrictionLabelsForDay(key) {
-  const activeLabels = state.restrictions
-    .filter((restriction) => key >= restriction.start && key <= restriction.end)
-    .map((restriction) => {
-      const person = findPerson(restriction.personId);
-      return `${person?.name || "Pessoa"}: ${restriction.type}`;
-    });
-  const vacationEveLabels = state.restrictions
-    .filter((restriction) => isVacationRestriction(restriction) && restriction.start === addDaysKey(key, 1))
-    .map((restriction) => {
-      const person = findPerson(restriction.personId);
-      const label = isHistoricalDate(key) ? "24x72 histórico na véspera das férias" : "não escalar em 24x72 (férias amanhã)";
-      return `${person?.name || "Pessoa"}: ${label}`;
-    });
-  return [...activeLabels, ...vacationEveLabels];
+function calendarRestrictionTracks(firstDay, lastDay) {
+  const entries = state.restrictions.map((restriction) => {
+    const start = isVacationRestriction(restriction) ? addDaysKey(restriction.start, -1) : restriction.start;
+    return { restriction, start, name: findPerson(restriction.personId)?.name || "Pessoa" };
+  }).filter(({ restriction, start }) => start <= lastDay && restriction.end >= firstDay)
+    .sort((a, b) => a.start.localeCompare(b.start) || a.name.localeCompare(b.name, "pt-BR"));
+
+  const tracks = [];
+  entries.forEach((entry) => {
+    const freeTrack = tracks.find((track) => track.at(-1).restriction.end < entry.start);
+    if (freeTrack) freeTrack.push(entry);
+    else tracks.push([entry]);
+  });
+  return tracks;
+}
+
+function appendCalendarRestrictions(cell, key, tracks) {
+  tracks.forEach((track, index) => {
+    const entry = track.find(({ start, restriction }) => start <= key && key <= restriction.end);
+    if (!entry) return;
+    const { name, restriction } = entry;
+    const vacationEve = key < restriction.start;
+    const label = vacationEve ? "Véspera de férias" : restriction.type;
+    const detail = vacationEve
+      ? (isHistoricalDate(key) ? "24x72 histórico na véspera das férias" : "não escalar em 24x72 (férias amanhã)")
+      : restriction.type;
+    const chip = document.createElement("div");
+    chip.className = "restriction-chip";
+    chip.style.gridColumnStart = index + 1;
+    chip.style.gridRowStart = 1;
+    chip.textContent = `${name}: ${label}`;
+    chip.title = `${name}: ${detail}`;
+    cell.appendChild(chip);
+  });
 }
 
 function findAssignment(personId, key) {
@@ -1088,7 +1118,7 @@ function personCard(person, subtitle = null, sourceDate = null, sourceShift = nu
   const warningBadges = issues.length
     ? `<span class="rule-alerts">${issues.map((issue) => `<b class="rule-alert issue-${issue.category}" title="${escapeHtmlValue(issue.message)}">!</b>`).join("")}</span>`
     : "";
-  card.innerHTML = `<strong>${person.name}</strong><span>${label}</span>${restBadge}${warningBadges}${removeButton}`;
+  card.innerHTML = `<strong title="${escapeHtmlValue(person.name)}">${escapeHtmlValue(person.name)}</strong><span class="person-card-label" title="${escapeHtmlValue(label)}">${escapeHtmlValue(label)}</span>${restBadge}${warningBadges}${removeButton}`;
   card.querySelector(".card-remove")?.addEventListener("click", (event) => {
     event.stopPropagation();
     removePersonFromDay(person.id, sourceDate, sourceShift);
@@ -1132,17 +1162,20 @@ function renderAvailable() {
 }
 
 function renderCalendar() {
+  const keys = getMonthKeys();
+  const restrictionTracks = calendarRestrictionTracks(keys[0], keys.at(-1));
   const monthName = currentDate.toLocaleDateString("pt-BR", { month: "long", year: "numeric" });
   els.monthTitle.textContent = monthName.charAt(0).toUpperCase() + monthName.slice(1);
   els.monthPicker.value = monthKey();
   els.calendarGrid.innerHTML = "";
-  applyScaleColumnWidths();
+  applyScaleColumnWidths(keys);
+  els.calendarGrid.style.setProperty("--restriction-tracks", Math.max(1, restrictionTracks.length));
 
   const header = document.createElement("div");
   header.className = "scale-row scale-head";
   header.innerHTML = `
-    <div>Ano</div>
-    <div>Mês</div>
+    <div class="year-cell">Ano</div>
+    <div class="month-cell">Mês</div>
     <div>Dia</div>
     <div>Sem</div>
     <div>24x72</div>
@@ -1165,11 +1198,11 @@ function renderCalendar() {
   });
   els.calendarGrid.appendChild(header);
 
-  getMonthKeys().forEach((key) => {
+  keys.forEach((key) => {
     const fullDate = new Date(`${key}T12:00:00`);
     const day = fullDate.getDate();
     const year = fullDate.getFullYear();
-    const month = fullDate.toLocaleDateString("pt-BR", { month: "long" });
+    const month = fullDate.toLocaleDateString("pt-BR", { month: "short" }).replace(".", "");
     const weekday = fullDate.toLocaleDateString("pt-BR", { weekday: "short" }).replace(".", "");
     const assigned = getAssignments(key);
     const assigned24 = assigned["24x72"];
@@ -1177,8 +1210,8 @@ function renderCalendar() {
     const row = document.createElement("div");
     row.className = `scale-row ${fullDate.getDay() === 0 || fullDate.getDay() === 6 ? "weekend" : ""}`;
     row.innerHTML = `
-      <div class="date-cell">${year}</div>
-      <div class="date-cell month-cell">${month}</div>
+      <div class="date-cell year-cell" title="${year}">${key.slice(2, 4)}</div>
+      <div class="date-cell month-cell" title="${monthName}">${month}</div>
       <div class="date-cell">${day}</div>
       <div class="weekday-cell">${weekday}</div>
       <div class="scale-slot drop-zone" data-date="${key}" data-shift="24x72"><button class="add-card-button" type="button" title="Adicionar card">+</button></div>
@@ -1208,12 +1241,7 @@ function renderCalendar() {
     });
 
     const restrictionCell = row.querySelector(".restriction-cell");
-    restrictionLabelsForDay(key).forEach((label) => {
-      const chip = document.createElement("div");
-      chip.className = "restriction-chip";
-      chip.textContent = label;
-      restrictionCell.appendChild(chip);
-    });
+    appendCalendarRestrictions(restrictionCell, key, restrictionTracks);
     holidayLabelsForDay(key).forEach((label) => {
       const chip = document.createElement("div");
       chip.className = "holiday-chip";
@@ -1225,9 +1253,9 @@ function renderCalendar() {
   });
 }
 
-function applyScaleColumnWidths() {
+function applyScaleColumnWidths(keys) {
   const maxCards = { "24x72": 0, "12x36": 0, Comercial: 0 };
-  getMonthKeys().forEach((key) => {
+  keys.forEach((key) => {
     const day = getAssignments(key);
     SHIFT_TYPES.forEach((shift) => {
       maxCards[shift] = Math.max(maxCards[shift], day[shift].length);
@@ -1236,7 +1264,7 @@ function applyScaleColumnWidths() {
 
   const widthFor = (count, fallback = 92) => {
     if (!count) return `${fallback}px`;
-    return `${Math.max(fallback, count * 152 + 38)}px`;
+    return `max(${fallback}px, calc(${count} * (var(--person-card-width) + 4px) + 30px))`;
   };
 
   els.calendarGrid.style.setProperty("--col-24", widthFor(maxCards["24x72"], 170));

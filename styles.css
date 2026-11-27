@@ -11,6 +11,7 @@
   --amber: #ba7a14;
   --red: #ba3b46;
   --blue: #2d6cdf;
+  --person-card-width: 144px;
   --shadow: 0 12px 30px rgba(22, 33, 43, 0.08);
 }
 
@@ -152,10 +153,14 @@ button {
 .person-card {
   position: relative;
   display: inline-grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: repeat(2, min-content);
+  align-content: center;
   gap: 1px;
-  min-width: 86px;
-  max-width: 150px;
-  padding: 3px 7px;
+  flex: 0 0 var(--person-card-width);
+  width: var(--person-card-width);
+  height: 34px;
+  padding: 3px 24px 3px 6px;
   border: 1px solid #2d343b;
   border-left: 4px solid var(--accent);
   border-radius: 4px;
@@ -185,6 +190,12 @@ button {
   color: var(--muted);
   font-size: 10px;
   line-height: 1.1;
+}
+
+.person-card-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .person-card.shift-24x72 {
@@ -593,6 +604,7 @@ body.sync-pending .main {
 }
 
 .scale-table {
+  --restriction-track-width: 110px;
   display: grid;
   min-width: 1120px;
   border-top: 2px solid #26313a;
@@ -603,7 +615,7 @@ body.sync-pending .main {
 
 .scale-row {
   display: grid;
-  grid-template-columns: 64px 108px 52px 70px var(--col-24, 340px) var(--col-12, 190px) var(--col-comercial, 340px) minmax(180px, 1fr) 70px;
+  grid-template-columns: 32px 34px 52px 70px var(--col-24, 340px) var(--col-12, 190px) var(--col-comercial, 340px) minmax(max(180px, calc(var(--restriction-tracks, 1) * (var(--restriction-track-width) + 4px) + 8px)), 1fr) 70px;
   min-height: 31px;
 }
 
@@ -691,6 +703,11 @@ body.sync-pending .main {
   font-weight: 800;
 }
 
+.scale-row > :is(.year-cell, .month-cell) {
+  padding-inline: 2px;
+  font-size: 0.8em;
+}
+
 .month-cell {
   text-transform: capitalize;
 }
@@ -706,10 +723,14 @@ body.sync-pending .main {
   background: #f3ee00;
 }
 
-.scale-slot,
-.restriction-cell {
-  flex-wrap: wrap;
+.scale-slot {
   min-height: 31px;
+}
+
+.scale-row > .restriction-cell {
+  display: grid;
+  grid-template-columns: repeat(var(--restriction-tracks, 1), minmax(var(--restriction-track-width), 1fr));
+  align-content: center;
 }
 
 .scale-slot {
@@ -783,7 +804,7 @@ body.sync-pending .main {
   color: #7d2f24;
   font-size: 11px;
   font-weight: 700;
-  white-space: nowrap;
+  overflow-wrap: anywhere;
 }
 
 .holiday-chip {
@@ -793,7 +814,8 @@ body.sync-pending .main {
   color: #6f5200;
   font-size: 11px;
   font-weight: 800;
-  white-space: nowrap;
+  grid-column: 1 / -1;
+  overflow-wrap: anywhere;
 }
 
 .form-grid {

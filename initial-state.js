@@ -7,7 +7,7 @@ window.INITIAL_ESCALA_STATE = {
     },
     {
       "id": "c4f3919b-8794-4b47-be4d-f78954759557",
-      "name": "BRENO",
+      "name": "BRENO L.",
       "baseShift": "24x72"
     },
     {
@@ -22,7 +22,7 @@ window.INITIAL_ESCALA_STATE = {
     },
     {
       "id": "c65c44d4-ac49-42f3-9759-e15a199c8715",
-      "name": "BRUNO",
+      "name": "BRUNO A.",
       "baseShift": "24x72"
     },
     {
