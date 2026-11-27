@@ -23,11 +23,9 @@ function setBusy(value) {
 }
 async function request(payload) {
   if (admin) payload = { ...(payload || { action: "restriction-list" }), ...(D1_ENDPOINT ? {} : { password }) };
-  if (D1_ENDPOINT && !password) throw new Error("Informe o código de acesso.");
-  const headers = D1_ENDPOINT ? { Authorization: `Bearer ${password}` } : {};
   const response = await fetch(payload ? ENDPOINT : `${ENDPOINT}?action=team&t=${Date.now()}`, payload ? {
-    method: "POST", headers: { ...headers, "Content-Type": "text/plain;charset=utf-8" }, body: JSON.stringify(payload),
-  } : { cache: "no-store", headers });
+    method: "POST", headers: { "Content-Type": "text/plain;charset=utf-8" }, body: JSON.stringify(payload),
+  } : { cache: "no-store" });
   const result = await response.json();
   if (!response.ok || !result.ok) { const error = new Error(result.error || "Não foi possível acessar a nuvem."); error.warning = result.warning; throw error; }
   if (!Array.isArray(result.people) || !Array.isArray(result.vacations)) throw new Error("O acesso da equipe ainda não foi ativado na nuvem. Avise o administrador.");
@@ -47,7 +45,7 @@ function configureForm() {
   const holiday = admin && $("type").value === "Feriado";
   $("type-field").hidden = !admin;
   $("person-field").hidden = !admin || holiday;
-  $("note-field").hidden = !admin;
+  $("note-field").hidden = !admin || (D1_ENDPOINT && !holiday);
   $("note-label").textContent = holiday ? "Nome do feriado" : "Observação";
   $("note").required = holiday;
   $("period-field").hidden = admin && $("type").value !== "Férias";
@@ -130,12 +128,7 @@ async function refresh() {
   if (busy || (dirty && !confirm("Descartar a edição e atualizar os dados?"))) return;
   setBusy(true); status("Atualizando...");
   try {
-    const updated = await request();
-    if (D1_ENDPOINT && !admin) {
-      if (!updated.people.some((person) => person.id === updated.signedInPersonId)) throw new Error("Este código não está vinculado a um plantonista ativo.");
-      personId = updated.signedInPersonId;
-    }
-    data = updated;
+    data = await request();
     $("admin-login").hidden = true;
     $("admin-password").value = "";
     resetForm();
@@ -163,14 +156,7 @@ $("change-person").onclick = () => {
   if (dirty && !confirm("Descartar a edição?")) return;
   personId = null;
   resetForm();
-  if (D1_ENDPOINT && !admin) {
-    password = "";
-    data = { people: [], vacations: [] };
-    $("workspace").hidden = true;
-    $("admin-login").hidden = false;
-    $("admin-password").focus();
-    status("Informe o código de acesso.");
-  } else render();
+  render();
 };
 $("refresh").onclick = refresh;
 $("cancel").onclick = resetForm;
@@ -199,16 +185,9 @@ if (admin) {
   document.title = "Restrições · Escala EVR";
   $("page-label").textContent = "Administração de restrições";
 }
-if (admin || D1_ENDPOINT) {
+if (admin && !D1_ENDPOINT) {
   $("selection").hidden = true;
   $("admin-login").hidden = false;
-  if (D1_ENDPOINT) {
-    $("admin-password-label").textContent = "Código de acesso";
-    if (!admin) {
-      $("admin-login").querySelector("h1").textContent = "Acessar minhas férias";
-      $("change-person").textContent = "Sair";
-    }
-  }
-  status(admin ? "Acesso administrativo" : "Informe o código de acesso.");
+  status("Acesso administrativo");
   $("admin-login").onsubmit = (event) => { event.preventDefault(); password = $("admin-password").value.trim(); refresh(); };
 } else refresh();

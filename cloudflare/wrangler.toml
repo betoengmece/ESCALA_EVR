@@ -5,6 +5,7 @@ workers_dev = true
 
 [vars]
 SITE_ORIGIN = "https://betoengmece.github.io"
+OPEN_VACATION_MANAGEMENT = "true"
 
 [[d1_databases]]
 binding = "DB"

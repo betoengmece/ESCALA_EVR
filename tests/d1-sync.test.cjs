@@ -16,13 +16,13 @@ const vacation = {
   start: "2027-01-04", end: "2027-01-13", vacationYear: 2027, vacationPeriod: 1,
 };
 
-async function setup(t) {
+async function setup(t, openVacationManagement = false) {
   const { default: worker } = await import("../cloudflare/worker.mjs");
   const sqlite = new DatabaseSync(":memory:");
   t.after(() => sqlite.close());
   sqlite.exec(fs.readFileSync(require.resolve("../cloudflare/migrations/0001_state.sql"), "utf8"));
   const env = {
-    SITE_ORIGIN: site, ADMIN_ACCESS_CODE: adminCode, TEAM_ACCESS_CODES: JSON.stringify({ beto: teamCode }),
+    SITE_ORIGIN: site, OPEN_VACATION_MANAGEMENT: String(openVacationManagement), ADMIN_ACCESS_CODE: adminCode, TEAM_ACCESS_CODES: JSON.stringify({ beto: teamCode }),
     DB: { prepare(sql) {
       const query = sqlite.prepare(sql);
       function statement(...values) {
@@ -39,7 +39,7 @@ async function setup(t) {
     const request = new Request(`https://worker.test/?action=${action}`, {
       method: body ? "POST" : "GET",
       body: body && JSON.stringify(body),
-      headers: { Origin: origin, Authorization: `Bearer ${token}` },
+      headers: { Origin: origin, ...(token ? { Authorization: `Bearer ${token}` } : {}) },
     });
     const response = await worker.fetch(request, env);
     return { status: response.status, ...await response.json() };
@@ -105,4 +105,34 @@ test("anonymous schedule downloads omit private restriction details and cannot w
   assert.deepEqual((await call("public-restrictions", null, "")).state, { restrictions: [expected], holidays: [] });
   assert.deepEqual((await call("load")).state.restrictions, [record]);
   assert.equal((await call("", { action: "save", state: schedule }, "")).status, 401);
+});
+
+test("open vacation management accepts name selection and public administration without exposing private notes", async (t) => {
+  const call = await setup(t, true);
+  const medical = { id: "medical", personId: "ana", type: "Atestado", start: "2027-01-04", end: "2027-01-05", note: "Private note" };
+  await call("", { action: "import", state: { ...schedule, restrictions: [medical], holidays: [] } });
+  const team = await call("team", null, "");
+  assert.equal(team.people.length, 2);
+  assert.equal(team.restrictions, undefined);
+  const vacationSaved = await call("", vacation, "");
+  assert.equal(vacationSaved.vacations[0].personId, "beto");
+  assert.equal((await call("", { ...vacation, personId: "ana", revision: vacationSaved.vacations[0].revision }, "")).status, 403);
+  const list = await call("", { action: "restriction-list" }, "");
+  const listed = list.restrictions.find((entry) => entry.id === medical.id);
+  assert.equal(listed.type, "Outro impedimento");
+  assert.equal(listed.note, undefined);
+  const updated = await call("", { ...listed, end: "2027-01-06", action: "restriction-save" }, "");
+  assert.equal(updated.ok, true);
+  const actual = (await call("load")).state.restrictions.find((entry) => entry.id === medical.id);
+  assert.deepEqual(actual, { ...medical, end: "2027-01-06", vacationPeriod: null, vacationYear: null });
+  assert.equal((await call("", { action: "save", state: schedule }, "")).status, 401);
+  assert.equal((await call("load", null, "")).status, 401);
+  const savedHoliday = await call("", {
+    action: "restriction-save", kind: "holiday", id: "holiday-open", start: "2027-02-01", note: "Feriado",
+  }, "");
+  assert.equal(savedHoliday.holidays[0].name, "Feriado");
+  const deletedHoliday = await call("", {
+    action: "restriction-delete", kind: "holiday", id: "holiday-open", revision: savedHoliday.holidays[0].revision,
+  }, "");
+  assert.deepEqual(deletedHoliday.holidays, []);
 });

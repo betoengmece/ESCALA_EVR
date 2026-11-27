@@ -63,13 +63,13 @@ function identity(request, env) {
   throw new RequestError("Código de acesso inválido.", 401);
 }
 
-async function revision(record) {
-  const bytes = await crypto.subtle.digest("SHA-256", encoder.encode(JSON.stringify(record)));
+async function revision(record, key) {
+  const bytes = await crypto.subtle.sign("HMAC", key, encoder.encode(JSON.stringify(record)));
   return Array.from(new Uint8Array(bytes), (value) => value.toString(16).padStart(2, "0")).join("");
 }
 
-async function withRevision(record) {
-  return { ...record, revision: await revision(record) };
+async function withRevision(record, key) {
+  return { ...record, revision: await revision(record, key) };
 }
 
 async function readState(db) {
@@ -84,18 +84,25 @@ async function readState(db) {
 
 async function teamSnapshot(state, user) {
   const people = (state.schedule?.people || []).map(({ id, name }) => ({ id, name }));
-  if (!user.admin && !people.some((person) => person.id === user.personId)) {
+  if (user.personId && !people.some((person) => person.id === user.personId)) {
     throw new RequestError("Este código não está vinculado a um plantonista ativo.", 403);
   }
   const vacations = await Promise.all(state.restrictions.filter(isTeamVacation).map(async (record) => {
     const { id, personId, start, end, vacationPeriod, vacationYear } = record;
-    return { id, personId, start, end, vacationPeriod, vacationYear, revision: await revision(record) };
+    return { id, personId, start, end, vacationPeriod, vacationYear, revision: await revision(record, user.revisionKey) };
   }));
-  if (!user.admin) return { ok: true, people, vacations, signedInPersonId: user.personId };
+  if (!user.admin && !user.restrictionAdmin) return { ok: true, people, vacations, signedInPersonId: user.personId };
   return {
     ok: true, people, vacations,
-    restrictions: await Promise.all(state.restrictions.map(withRevision)),
-    holidays: await Promise.all(state.holidays.map(withRevision)),
+    restrictions: await Promise.all(state.restrictions.map(async (record) => {
+      if (user.admin) return withRevision(record, user.revisionKey);
+      const { id, personId, type, start, end, vacationPeriod, vacationYear } = record;
+      return {
+        id, personId, type: publicRestrictionType(type), start, end, vacationPeriod, vacationYear,
+        revision: await revision(record, user.revisionKey),
+      };
+    })),
+    holidays: await Promise.all(state.holidays.map((record) => withRevision(record, user.revisionKey))),
   };
 }
 
@@ -146,21 +153,21 @@ async function saveSchedule(db, payload) {
 }
 
 async function changeRecord(db, payload, user) {
-  const team = !user.admin;
+  const team = !user.admin && !user.restrictionAdmin;
   const holiday = !team && payload.kind === "holiday";
   const deleting = payload.action.endsWith("-delete");
   if (typeof payload.id !== "string" || !RECORD_ID.test(payload.id)) throw new RequestError("Identificador inválido.");
-  if (team && payload.personId !== user.personId) throw new RequestError("O código permite editar somente as suas férias.", 403);
+  if (team && user.personId && payload.personId !== user.personId) throw new RequestError("O código permite editar somente as suas férias.", 403);
 
   for (let attempt = 0; attempt < 3; attempt++) {
     const state = await readState(db);
     if (!state.schedule) throw new RequestError("A escala ainda não foi importada.", 409);
     const records = holiday ? state.holidays : state.restrictions;
     const existing = records.find((record) => record.id === payload.id);
-    if (team && existing && (!isTeamVacation(existing) || existing.personId !== user.personId)) {
+    if (team && existing && (!isTeamVacation(existing) || existing.personId !== payload.personId)) {
       throw new RequestError("Este registro não pertence às suas férias.", 403);
     }
-    if ((existing && payload.revision !== await revision(existing)) || (!existing && (payload.revision || deleting))) {
+    if ((existing && payload.revision !== await revision(existing, user.revisionKey)) || (!existing && (payload.revision || deleting))) {
       throw new RequestError("O registro mudou em outra tela. Atualize e tente de novo.", 409);
     }
     const next = records.filter((record) => record.id !== payload.id);
@@ -173,13 +180,14 @@ async function changeRecord(db, payload, user) {
         if (!name) throw new RequestError("Informe o nome do feriado.");
         next.push({ id: payload.id, date: start, name });
       } else {
-        const personId = team ? user.personId : payload.personId;
-        const type = team ? "Férias" : payload.type;
+        const personId = payload.personId;
+        const preservePrivateType = user.restrictionAdmin && existing?.type === "Atestado" && payload.type === "Outro impedimento";
+        const type = team ? "Férias" : preservePrivateType ? existing.type : payload.type;
         if (!state.schedule.people.some((person) => person.id === personId)) throw new RequestError("Selecione uma pessoa cadastrada.");
         if (!["Férias", "Curso", "Atestado", "Outro impedimento"].includes(type)) throw new RequestError("Tipo de restrição inválido.");
         const record = {
           id: payload.id, personId, type, start, end,
-          note: team ? existing?.note || "" : String(payload.note || ""),
+          note: user.admin ? String(payload.note || "") : existing?.note || "",
           vacationPeriod: null, vacationYear: null,
         };
         if (isTeamVacation(record)) {
@@ -208,9 +216,13 @@ async function changeRecord(db, payload, user) {
   throw new RequestError("Outra alteração foi salva ao mesmo tempo. Atualize e tente de novo.", 409);
 }
 
+function publicRestrictionType(type) {
+  return ["Férias", "Curso"].includes(type) ? type : "Outro impedimento";
+}
+
 function publicRestrictions(restrictions) {
   return restrictions.map(({ id, personId, type, start, end }) => ({
-    id, personId, type: ["Férias", "Curso"].includes(type) ? type : "Outro impedimento", start, end,
+    id, personId, type: publicRestrictionType(type), start, end,
   }));
 }
 
@@ -240,7 +252,7 @@ async function handle(request, env, user) {
     if (action === "team") return teamSnapshot(await readState(env.DB), user);
     if (user.admin && action === "restrictions") return readRestrictions(env.DB);
     if (user.admin && action === "load") return loadSchedule(env.DB, true);
-    throw new RequestError("Consulta indisponível para este acesso.", 403);
+    throw new RequestError("Consulta indisponível para este acesso.", user.anonymous ? 401 : 403);
   }
   if (request.method !== "POST") throw new RequestError("Método inválido.", 405);
   const body = await request.text();
@@ -256,8 +268,12 @@ async function handle(request, env, user) {
     if (["restriction-save", "restriction-delete"].includes(payload.action)) return changeRecord(env.DB, payload, user);
   } else if (["vacation-save", "vacation-delete"].includes(payload.action)) {
     return changeRecord(env.DB, payload, user);
+  } else if (user.anonymous) {
+    const restrictedAdmin = { restrictionAdmin: true, revisionKey: user.revisionKey };
+    if (payload.action === "restriction-list") return teamSnapshot(await readState(env.DB), restrictedAdmin);
+    if (["restriction-save", "restriction-delete"].includes(payload.action)) return changeRecord(env.DB, payload, restrictedAdmin);
   }
-  throw new RequestError("Operação indisponível para este acesso.", 403);
+  throw new RequestError("Operação indisponível para este acesso.", user.anonymous ? 401 : 403);
 }
 
 export default {
@@ -278,7 +294,11 @@ export default {
           return Response.json(await publicResponse(env.DB, action), { headers });
         }
       }
-      const user = identity(request, env);
+      const anonymous = env.OPEN_VACATION_MANAGEMENT === "true" && !request.headers.has("Authorization");
+      const user = anonymous ? { anonymous: true } : identity(request, env);
+      user.revisionKey = await crypto.subtle.importKey(
+        "raw", encoder.encode(env.ADMIN_ACCESS_CODE), { name: "HMAC", hash: "SHA-256" }, false, ["sign"],
+      );
       return Response.json(await handle(request, env, user), { headers });
     } catch (error) {
       if (!(error instanceof RequestError)) console.error(error.name);
