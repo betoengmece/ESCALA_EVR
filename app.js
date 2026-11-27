@@ -1,4 +1,4 @@
-const APP_VERSION = "2026.11.27.5";
+const APP_VERSION = "2026.11.27.6";
 const versionLabel = document.getElementById("app-version");
 if (versionLabel) versionLabel.textContent = `v${APP_VERSION}`;
 
@@ -3150,7 +3150,7 @@ function openSyncPasswordDialog(force = false) {
   if (!els.syncPasswordModal) return;
   pendingSyncForce = force;
   if (D1_ENDPOINT) {
-    document.getElementById("sync-password-description").textContent = "Informe o código de acesso administrativo.";
+    document.getElementById("sync-password-description").textContent = "Informe a senha de envio da escala.";
   }
   els.syncPasswordForm?.reset();
   if (els.syncPasswordError) els.syncPasswordError.textContent = "";

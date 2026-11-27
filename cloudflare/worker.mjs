@@ -54,6 +54,9 @@ function equalCode(a, b) {
 
 function identity(request, env) {
   const code = request.headers.get("Authorization")?.match(/^Bearer (.+)$/)?.[1];
+  if (code && env.SCHEDULE_SEND_PASSWORD && equalCode(code, env.SCHEDULE_SEND_PASSWORD)) {
+    return { scheduleSender: true };
+  }
   if (!code || !CODE.test(code)) throw new RequestError("Informe um código de acesso válido.", 401);
   if (CODE.test(env.ADMIN_ACCESS_CODE || "") && equalCode(code, env.ADMIN_ACCESS_CODE)) return { admin: true };
   const accounts = JSON.parse(env.TEAM_ACCESS_CODES || "{}");
@@ -261,12 +264,16 @@ async function handle(request, env, user) {
   try { payload = JSON.parse(body); }
   catch { throw new RequestError("Solicitação inválida."); }
   if (!payload || typeof payload !== "object") throw new RequestError("Solicitação inválida.");
+  if (payload.action === "save" && (user.scheduleSender || (user.admin && !env.SCHEDULE_SEND_PASSWORD))) {
+    const saved = await saveSchedule(env.DB, payload);
+    if (!saved.ok) return saved;
+    return user.scheduleSender ? { ok: true, version: saved.version, updatedAt: saved.updatedAt } : saved;
+  }
   if (user.admin) {
     if (payload.action === "import") return importState(env.DB, payload);
-    if (payload.action === "save") return saveSchedule(env.DB, payload);
     if (payload.action === "restriction-list") return teamSnapshot(await readState(env.DB), user);
     if (["restriction-save", "restriction-delete"].includes(payload.action)) return changeRecord(env.DB, payload, user);
-  } else if (["vacation-save", "vacation-delete"].includes(payload.action)) {
+  } else if (!user.scheduleSender && ["vacation-save", "vacation-delete"].includes(payload.action)) {
     return changeRecord(env.DB, payload, user);
   } else if (user.anonymous) {
     const restrictedAdmin = { restrictionAdmin: true, revisionKey: user.revisionKey };

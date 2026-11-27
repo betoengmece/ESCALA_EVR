@@ -16,13 +16,13 @@ const vacation = {
   start: "2027-01-04", end: "2027-01-13", vacationYear: 2027, vacationPeriod: 1,
 };
 
-async function setup(t, openVacationManagement = false) {
+async function setup(t, openVacationManagement = false, sendPassword) {
   const { default: worker } = await import("../cloudflare/worker.mjs");
   const sqlite = new DatabaseSync(":memory:");
   t.after(() => sqlite.close());
   sqlite.exec(fs.readFileSync(require.resolve("../cloudflare/migrations/0001_state.sql"), "utf8"));
   const env = {
-    SITE_ORIGIN: site, OPEN_VACATION_MANAGEMENT: String(openVacationManagement), ADMIN_ACCESS_CODE: adminCode, TEAM_ACCESS_CODES: JSON.stringify({ beto: teamCode }),
+    SITE_ORIGIN: site, SCHEDULE_SEND_PASSWORD: sendPassword, OPEN_VACATION_MANAGEMENT: String(openVacationManagement), ADMIN_ACCESS_CODE: adminCode, TEAM_ACCESS_CODES: JSON.stringify({ beto: teamCode }),
     DB: { prepare(sql) {
       const query = sqlite.prepare(sql);
       function statement(...values) {
@@ -135,4 +135,16 @@ test("open vacation management accepts name selection and public administration 
     action: "restriction-delete", kind: "holiday", id: "holiday-open", revision: savedHoliday.holidays[0].revision,
   }, "");
   assert.deepEqual(deletedHoliday.holidays, []);
+});
+
+test("a short password with a space authorizes only schedule sends", async (t) => {
+  const password = "Teste 123";
+  const call = await setup(t, true, password);
+  await seed(call);
+  assert.equal((await call("load", null, password)).status, 403);
+  assert.equal((await call("", { action: "restriction-list" }, password)).status, 403);
+  assert.equal((await call("", { action: "save", version: 72, state: schedule })).status, 403);
+  const result = await call("", { action: "save", version: 72, state: schedule }, password);
+  assert.equal(result.version, 73);
+  assert.equal(result.state, undefined);
 });
