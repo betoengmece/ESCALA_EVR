@@ -628,6 +628,63 @@ body.sync-pending .main {
   justify-content: center;
 }
 
+.rotation-header-button {
+  display: grid;
+  gap: 2px;
+  width: 100%;
+  padding: 3px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+
+.rotation-header-button:hover,
+.rotation-header-button:focus-visible {
+  background: #bfd9ef;
+}
+
+.rotation-header-edit,
+.rotation-header-names {
+  color: #344d65;
+}
+
+.rotation-header-names {
+  font-size: 0.72em;
+  line-height: 1.2;
+  overflow-wrap: anywhere;
+}
+
+#rotation-dialog {
+  width: min(420px, calc(100% - 32px));
+  padding: 20px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  color: inherit;
+}
+
+#rotation-dialog::backdrop {
+  background: rgb(21 32 42 / 55%);
+}
+
+#rotation-dialog h2 {
+  margin: 0 0 12px;
+}
+
+#rotation-dialog .rotation-row {
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+  padding: 0;
+}
+
+#rotation-dialog form {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: 16px;
+}
+
 .date-cell {
   justify-content: center;
   background: #a9ccec;

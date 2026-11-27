@@ -1,4 +1,4 @@
-const APP_VERSION = "2026.10.27.2";
+const APP_VERSION = "2026.11.26.1";
 const versionLabel = document.getElementById("app-version");
 if (versionLabel) versionLabel.textContent = `v${APP_VERSION}`;
 
@@ -99,6 +99,8 @@ const els = {
   peopleList: document.getElementById("people-list"),
   rotationStartMonth: document.getElementById("rotation-start-month"),
   rotationList: document.getElementById("rotation-list"),
+  rotationDialog: document.getElementById("rotation-dialog"),
+  rotationDialogContent: document.getElementById("rotation-dialog-content"),
   restrictionForm: document.getElementById("restriction-form"),
   restrictionPeople: document.getElementById("restriction-people"),
   restrictionType: document.getElementById("restriction-type"),
@@ -1144,11 +1146,23 @@ function renderCalendar() {
     <div>Dia</div>
     <div>Sem</div>
     <div>24x72</div>
-    <div>12x36</div>
+    <div>
+      <button type="button" class="rotation-header-button" aria-haspopup="dialog" title="Editar plantonistas 12x36 do mês">
+        <span>12x36 <span class="rotation-header-edit" aria-hidden="true">✎</span></span>
+        <span class="rotation-header-names"></span>
+      </button>
+    </div>
     <div>Comercial</div>
     <div>Restrições</div>
     <div>Status</div>
   `;
+  const rotationButton = header.querySelector(".rotation-header-button");
+  rotationButton.querySelector(".rotation-header-names").textContent = sorted12x36People(monthKey())
+    .map((person) => person.name).join(", ") || "Sem plantonista";
+  rotationButton.addEventListener("click", () => {
+    render12x36RotationDialog();
+    els.rotationDialog.showModal();
+  });
   els.calendarGrid.appendChild(header);
 
   getMonthKeys().forEach((key) => {
@@ -3451,56 +3465,65 @@ function renderStats() {
   ].join("");
 }
 
+function sorted12x36People(key) {
+  return peopleIn12x36Month(key).sort((a, b) => a.name.localeCompare(b.name, "pt-BR"));
+}
+
+function rotationMonthRow(key) {
+  const selectedPeople = sorted12x36People(key);
+  const selectedIds = new Set(selectedPeople.map((person) => person.id));
+  const repeatedPeople = selectedPeople.filter((person) => adjacent12x36Months(person.id, key).length);
+  const chips = selectedPeople.length
+    ? selectedPeople.map((person) => {
+      const conflicts = adjacent12x36Months(person.id, key);
+      const warning = conflicts.length
+        ? `Repete o 12x36 em ${conflicts.map(formattedMonth).join(" e ")}.`
+        : "Retirar do 12x36 neste mês";
+      return `
+        <span class="rotation-person ${conflicts.length ? "has-conflict" : ""}" title="${escapeHtmlValue(warning)}">
+          ${escapeHtmlValue(person.name)}
+          ${conflicts.length ? '<b aria-label="Repetição consecutiva">!</b>' : ""}
+          <button type="button" data-remove-rotation-person="${person.id}" data-rotation-month="${key}" aria-label="Retirar ${escapeHtmlValue(person.name)} do 12x36" title="Retirar do 12x36">×</button>
+        </span>`;
+    }).join("")
+    : '<span class="rotation-empty">Sem plantonista definido</span>';
+
+  const candidateOptions = state.people
+    .filter((person) => !selectedIds.has(person.id))
+    .filter((person) => getPersonShift(person, key) !== "Comercial Fixo")
+    .sort((a, b) => a.name.localeCompare(b.name, "pt-BR"))
+    .map((person) => {
+      const conflicts = adjacent12x36Months(person.id, key);
+      const suffix = conflicts.length ? ` (já está em ${conflicts.map(formattedMonth).join(" e ")})` : "";
+      return `<option value="${person.id}" ${conflicts.length ? "disabled" : ""}>${escapeHtmlValue(person.name)}${escapeHtmlValue(suffix)}</option>`;
+    }).join("");
+
+  return `
+    <article class="rotation-row ${selectedPeople.length ? "" : "is-empty"} ${repeatedPeople.length ? "has-conflict" : ""}">
+      <div class="rotation-month">
+        <strong>${formattedMonth(key)}</strong>
+        ${repeatedPeople.length ? '<span title="Há pessoa repetida em mês consecutivo">Revisar rodízio</span>' : ""}
+      </div>
+      <div class="rotation-people">${chips}</div>
+      <label class="rotation-add">
+        <span>Adicionar</span>
+        <select data-add-rotation-month="${key}">
+          <option value="">Selecionar pessoa</option>
+          ${candidateOptions}
+        </select>
+      </label>
+    </article>`;
+}
+
 function render12x36RotationPlanner() {
   if (!els.rotationList || !els.rotationStartMonth) return;
   els.rotationStartMonth.value = rotationStartMonth;
   const keys = Array.from({ length: 12 }, (_, index) => addMonthsKey(rotationStartMonth, index));
+  els.rotationList.innerHTML = keys.map(rotationMonthRow).join("");
+}
 
-  els.rotationList.innerHTML = keys.map((key) => {
-    const selectedPeople = peopleIn12x36Month(key).sort((a, b) => a.name.localeCompare(b.name, "pt-BR"));
-    const selectedIds = new Set(selectedPeople.map((person) => person.id));
-    const repeatedPeople = selectedPeople.filter((person) => adjacent12x36Months(person.id, key).length);
-    const chips = selectedPeople.length
-      ? selectedPeople.map((person) => {
-        const conflicts = adjacent12x36Months(person.id, key);
-        const warning = conflicts.length
-          ? `Repete o 12x36 em ${conflicts.map(formattedMonth).join(" e ")}.`
-          : "Retirar do 12x36 neste mês";
-        return `
-          <span class="rotation-person ${conflicts.length ? "has-conflict" : ""}" title="${escapeHtmlValue(warning)}">
-            ${escapeHtmlValue(person.name)}
-            ${conflicts.length ? '<b aria-label="Repetição consecutiva">!</b>' : ""}
-            <button type="button" data-remove-rotation-person="${person.id}" data-rotation-month="${key}" title="Retirar do 12x36">×</button>
-          </span>`;
-      }).join("")
-      : '<span class="rotation-empty">Sem plantonista definido</span>';
-
-    const candidateOptions = state.people
-      .filter((person) => !selectedIds.has(person.id))
-      .filter((person) => getPersonShift(person, key) !== "Comercial Fixo")
-      .sort((a, b) => a.name.localeCompare(b.name, "pt-BR"))
-      .map((person) => {
-        const conflicts = adjacent12x36Months(person.id, key);
-        const suffix = conflicts.length ? ` (já está em ${conflicts.map(formattedMonth).join(" e ")})` : "";
-        return `<option value="${person.id}" ${conflicts.length ? "disabled" : ""}>${escapeHtmlValue(person.name)}${escapeHtmlValue(suffix)}</option>`;
-      }).join("");
-
-    return `
-      <article class="rotation-row ${selectedPeople.length ? "" : "is-empty"} ${repeatedPeople.length ? "has-conflict" : ""}">
-        <div class="rotation-month">
-          <strong>${formattedMonth(key)}</strong>
-          ${repeatedPeople.length ? '<span title="Há pessoa repetida em mês consecutivo">Revisar rodízio</span>' : ""}
-        </div>
-        <div class="rotation-people">${chips}</div>
-        <label class="rotation-add">
-          <span>Adicionar</span>
-          <select data-add-rotation-month="${key}">
-            <option value="">Selecionar pessoa</option>
-            ${candidateOptions}
-          </select>
-        </label>
-      </article>`;
-  }).join("");
+function render12x36RotationDialog() {
+  els.rotationDialogContent.innerHTML = rotationMonthRow(monthKey());
 }
 
 function renderPeople() {
@@ -4018,6 +4041,7 @@ function renderRestrictions() {
 
 function renderAll() {
   renderCalendar();
+  if (els.rotationDialog?.open) render12x36RotationDialog();
   renderAvailable();
   renderStats();
   renderPeople();
@@ -4141,30 +4165,41 @@ els.rotationStartMonth?.addEventListener("change", (event) => {
   render12x36RotationPlanner();
 });
 
-els.rotationList?.addEventListener("change", (event) => {
+function addRotationPerson(event) {
   const key = event.target.dataset.addRotationMonth;
   const personId = event.target.value;
   if (!key || !personId) return;
   const person = findPerson(personId);
-  if (!person) return;
+  if (!person || ["12x36", "Comercial Fixo"].includes(getPersonShift(person, key))) return;
   const conflicts = adjacent12x36Months(personId, key);
   if (conflicts.length) {
     alertConsecutive12x36(person, key, conflicts);
-    render12x36RotationPlanner();
+    event.target.value = "";
     return;
   }
   setPersonShift(personId, "12x36", key);
   saveState();
   renderAll();
-});
+  if (els.rotationDialog?.open) els.rotationDialogContent.querySelector("select").focus();
+}
 
-els.rotationList?.addEventListener("click", (event) => {
+function removeRotationPerson(event) {
   const personId = event.target.dataset.removeRotationPerson;
   const key = event.target.dataset.rotationMonth;
   if (!personId || !key) return;
   removePersonFrom12x36Month(personId, key);
   saveState();
   renderAll();
+  if (els.rotationDialog?.open) els.rotationDialogContent.querySelector("select").focus();
+}
+
+[els.rotationList, els.rotationDialogContent].forEach((container) => {
+  container?.addEventListener("change", addRotationPerson);
+  container?.addEventListener("click", removeRotationPerson);
+});
+
+els.rotationDialog?.addEventListener("close", () => {
+  els.calendarGrid.querySelector(".rotation-header-button")?.focus();
 });
 
 els.restrictionForm.addEventListener("submit", (event) => {
