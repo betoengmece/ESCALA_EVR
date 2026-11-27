@@ -743,6 +743,10 @@ body.sync-pending .main {
   cursor: grab;
 }
 
+.scale-slot[data-shift="24x72"] > .is-empty-slot:first-child {
+  margin-inline-start: calc(var(--person-card-width) + 4px);
+}
+
 .add-card-button {
   position: absolute;
   right: 5px;

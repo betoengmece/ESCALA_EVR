@@ -1,4 +1,4 @@
-const APP_VERSION = "2026.11.27.4";
+const APP_VERSION = "2026.11.27.5";
 const versionLabel = document.getElementById("app-version");
 if (versionLabel) versionLabel.textContent = `v${APP_VERSION}`;
 
@@ -1235,7 +1235,9 @@ function renderCalendar() {
 
     SHIFT_TYPES.forEach((shift) => {
       const cell = row.querySelector(`[data-shift="${shift}"]`);
-      assigned[shift].forEach((personId) => {
+      const personIds = assigned[shift].filter((id) => !isEmptySlot(id));
+      if (shift === "24x72" && assigned[shift].some(isEmptySlot)) personIds.splice(1, 0, EMPTY_SLOT_ID);
+      personIds.forEach((personId) => {
         const person = findPerson(personId);
         if (!person) return;
         const personShift = getPersonShiftForDate(person, key);
@@ -1264,6 +1266,7 @@ function applyScaleColumnWidths(keys) {
     SHIFT_TYPES.forEach((shift) => {
       maxCards[shift] = Math.max(maxCards[shift], day[shift].length);
     });
+    if (day["24x72"].some(isEmptySlot)) maxCards["24x72"] = Math.max(maxCards["24x72"], 2);
   });
 
   const widthFor = (count, fallback = 92) => {
@@ -1295,6 +1298,7 @@ function countAssignmentsUntil(personId, targetShift, key) {
 function assignPerson(personId, key, targetShift) {
   const person = findPerson(personId);
   if (!person || !targetShift) return;
+  if (isEmptySlot(personId) && targetShift !== "24x72") return;
   if (!isEmptySlot(personId) && isRestricted(personId, key)) {
     alert(`${person.name} possui restrição cadastrada em ${formatDate(key)}.`);
     return;
