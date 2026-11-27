@@ -1,11 +1,13 @@
-const APP_VERSION = "2026.11.27.2";
+const APP_VERSION = "2026.11.27.3";
 const versionLabel = document.getElementById("app-version");
 if (versionLabel) versionLabel.textContent = `v${APP_VERSION}`;
 
 const STORAGE_KEY = "escala-evr-v1";
 const UNDO_STORAGE_KEY = "escala-evr-undo-v1";
-const SYNC_META_KEY = "escala-evr-sync-meta-v1";
-const SYNC_ENDPOINT = "https://script.google.com/macros/s/AKfycbwBO_8h__5F1PpugzjocJn9DSzOJD50K7EQ3OSRf6zYoKscaFzRV-itFSS9lQhEw3w5mg/exec";
+const D1_ENDPOINT = window.ESCALA_D1_ENDPOINT || "";
+const D1_SESSION_KEY = D1_ENDPOINT ? `escala-evr-admin:${D1_ENDPOINT}` : "";
+const SYNC_META_KEY = D1_ENDPOINT ? `escala-evr-sync-meta:${D1_ENDPOINT}` : "escala-evr-sync-meta-v1";
+const SYNC_ENDPOINT = D1_ENDPOINT || "https://script.google.com/macros/s/AKfycbwBO_8h__5F1PpugzjocJn9DSzOJD50K7EQ3OSRf6zYoKscaFzRV-itFSS9lQhEw3w5mg/exec";
 const SYNC_PASSWORD = "EVR 2026";
 const UNDO_LIMIT = 100;
 const UNDO_MAX_BYTES = 1800000;
@@ -65,6 +67,7 @@ let restrictionFilterValue = "active";
 let restrictionPersonFilterValue = "all";
 let rotationStartMonth = monthKey();
 let pendingSyncForce = false;
+let pendingSyncDownload = false;
 
 const els = {
   tabs: document.querySelectorAll(".tab-button"),
@@ -163,9 +166,9 @@ function loadUndoStack() {
   }
 }
 
-function loadSyncMeta() {
+function loadSyncMeta(key = SYNC_META_KEY) {
   try {
-    const saved = JSON.parse(localStorage.getItem(SYNC_META_KEY) || "{}");
+    const saved = JSON.parse(localStorage.getItem(key) || "{}");
     return {
       version: Number(saved.version || 0),
       updatedAt: saved.updatedAt || null,
@@ -2968,17 +2971,26 @@ function setSyncBusy(isBusy) {
   });
 }
 
-async function requestCloudState() {
+function d1RequestHeaders() {
+  if (!D1_ENDPOINT) return {};
+  const code = sessionStorage.getItem(D1_SESSION_KEY);
+  if (!code) throw new Error("Clique em Baixar da nuvem para informar o código de acesso.");
+  return { Authorization: `Bearer ${code}` };
+}
+
+async function requestCloudState(action = "load") {
   const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), 10000);
+  const timeout = setTimeout(() => controller.abort(), D1_ENDPOINT ? 20000 : 10000);
   try {
-    const response = await fetch(`${SYNC_ENDPOINT}?action=load&t=${Date.now()}`, {
+    const response = await fetch(`${SYNC_ENDPOINT}?action=${D1_ENDPOINT ? action : "load"}&t=${Date.now()}`, {
       method: "GET",
       cache: "no-store",
+      headers: d1RequestHeaders(),
       signal: controller.signal,
     });
-    if (!response.ok) throw new Error(`Erro HTTP ${response.status}`);
+    if (D1_ENDPOINT && response.status === 401) sessionStorage.removeItem(D1_SESSION_KEY);
     const data = await readCloudJson(response);
+    if (!response.ok) throw new Error(data.error || `Erro HTTP ${response.status}`);
     if (!data.ok) throw new Error(data.error || "Resposta inválida da nuvem.");
     return data;
   } finally {
@@ -3067,6 +3079,10 @@ function assertCloudCivilDates(cloudState) {
 }
 
 async function pullFromCloud() {
+  if (D1_ENDPOINT && !sessionStorage.getItem(D1_SESSION_KEY)) {
+    openSyncPasswordDialog(false, true);
+    return;
+  }
   let previousState = null;
   let previousSyncMeta = null;
   try {
@@ -3079,7 +3095,9 @@ async function pullFromCloud() {
       return;
     }
     assertCloudCivilDates(data.state);
-    if (syncMeta.dirty && !confirm("Existem alterações locais ainda não enviadas. Baixar da nuvem vai substituir este navegador. Continuar?")) {
+    const hasLocalDraft = syncMeta.dirty || (D1_ENDPOINT && !syncMeta.version
+      && loadSyncMeta("escala-evr-sync-meta-v1").dirty);
+    if (hasLocalDraft && !confirm("Existem alterações locais ainda não enviadas. Baixar da nuvem vai substituir este navegador. Continuar?")) {
       updateSyncStatus();
       return;
     }
@@ -3122,11 +3140,18 @@ function closeSyncPasswordDialog() {
   els.syncPasswordForm?.reset();
   if (els.syncPasswordError) els.syncPasswordError.textContent = "";
   pendingSyncForce = false;
+  pendingSyncDownload = false;
 }
 
-function openSyncPasswordDialog(force = false) {
+function openSyncPasswordDialog(force = false, download = false) {
   if (!els.syncPasswordModal) return;
   pendingSyncForce = force;
+  pendingSyncDownload = download;
+  if (D1_ENDPOINT) {
+    document.getElementById("sync-password-title").textContent = download ? "Baixar da nuvem" : "Enviar para a nuvem";
+    document.getElementById("sync-password-description").textContent = "Informe o código de acesso administrativo.";
+    document.getElementById("sync-password-confirm").textContent = download ? "Baixar escala" : "Confirmar envio";
+  }
   els.syncPasswordForm?.reset();
   if (els.syncPasswordError) els.syncPasswordError.textContent = "";
   els.syncPasswordModal.hidden = false;
@@ -3159,7 +3184,7 @@ function applyCloudRestrictions(data) {
 
 let restrictionRefresh = null;
 function refreshCloudRestrictions() {
-  if (!restrictionRefresh) restrictionRefresh = requestCloudState().then((data) => { applyCloudRestrictions(data); return data; }).finally(() => { restrictionRefresh = null; });
+  if (!restrictionRefresh) restrictionRefresh = requestCloudState("restrictions").then((data) => { applyCloudRestrictions(data); return data; }).finally(() => { restrictionRefresh = null; });
   return restrictionRefresh;
 }
 
@@ -3200,11 +3225,11 @@ async function pushToCloud(force = false, authorized = false) {
     const sentState = scheduleState();
     const response = await fetch(SYNC_ENDPOINT, {
       method: "POST",
-      headers: { "Content-Type": "text/plain;charset=utf-8" },
+      headers: { "Content-Type": "text/plain;charset=utf-8", ...d1RequestHeaders() },
       body: JSON.stringify({
         action: "save",
         state: sentState,
-        password: SYNC_PASSWORD,
+        ...(D1_ENDPOINT ? {} : { password: SYNC_PASSWORD }),
         version: syncMeta.version || 0,
         force,
         source: location.href,
@@ -4130,14 +4155,17 @@ els.syncPasswordModal?.addEventListener("click", (event) => {
 });
 els.syncPasswordForm?.addEventListener("submit", (event) => {
   event.preventDefault();
-  if (els.syncPassword.value !== SYNC_PASSWORD) {
+  if (!D1_ENDPOINT && els.syncPassword.value !== SYNC_PASSWORD) {
     els.syncPasswordError.textContent = "Senha incorreta. Confira e tente novamente.";
     els.syncPassword.select();
     return;
   }
   const force = pendingSyncForce;
+  const download = pendingSyncDownload;
+  if (D1_ENDPOINT) sessionStorage.setItem(D1_SESSION_KEY, els.syncPassword.value.trim());
   closeSyncPasswordDialog();
-  pushToCloud(force, true);
+  if (download) pullFromCloud();
+  else pushToCloud(force, true);
 });
 document.addEventListener("keydown", (event) => {
   if (event.key === "Escape" && !els.syncPasswordModal?.hidden) closeSyncPasswordDialog();

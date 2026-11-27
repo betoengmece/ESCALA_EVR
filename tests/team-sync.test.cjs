@@ -87,7 +87,7 @@ test('administrative client only sends schedule and refreshes cloud restrictions
   const cloud = { ...structuredClone(state), restrictions: [original, addition] };
   const context = vm.createContext({
     state, syncMeta: { version: 4, baseRestrictions: [original], dirty: true },
-    SYNC_ENDPOINT: 'mock', SYNC_PASSWORD: 'password', SHIFT_TYPES: ['24x72', '12x36', 'Comercial'],
+    D1_ENDPOINT: '', d1RequestHeaders: () => ({}), SYNC_ENDPOINT: 'mock', SYNC_PASSWORD: 'password', SHIFT_TYPES: ['24x72', '12x36', 'Comercial'],
     structuredClone, location: { href: 'test' }, Date, Map, Set, JSON, Number, String,
     fetch: async (_, options) => { const sent = JSON.parse(options.body); assert.equal(sent.password, 'password'); assert.equal('restrictions' in sent.state, false); assert.equal('holidays' in sent.state, false); assert.equal('baseRestrictions' in sent, false); return { ok: true }; },
     readCloudJson: async () => ({ ok: true, version: 5, restrictions: cloud.restrictions }),

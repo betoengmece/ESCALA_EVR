@@ -47,3 +47,15 @@ A selecao por nome funciona por confianca: nao comprova identidade e permite sel
 ### Verificacao
 
 `node --test tests/team-sync.test.cjs` verifica regras, conflitos, isolamento de registros e a separacao do envio da escala sem acessar dados reais. `tests/team-ui.cjs` usa Playwright e Chrome, com respostas ficticias da nuvem, para verificar as telas da equipe e da administracao em computador e celular, e a abertura do aplicativo principal.
+
+## Migração para Cloudflare D1
+
+O Worker em `cloudflare/` fornece a sincronização da escala e a administração de férias e restrições. A consulta de restrições usa uma rota própria. O endereço publicado continua apontando para a planilha enquanto `cloud-config.js` estiver vazio.
+
+1. Crie um banco D1 dedicado, copie o ID para `cloudflare/wrangler.toml` e aplique a migração com `wrangler d1 migrations apply escala-evr --remote --config cloudflare/wrangler.toml`.
+2. Configure os segredos `ADMIN_ACCESS_CODE` e `TEAM_ACCESS_CODES` no Worker. Use códigos aleatórios distintos de pelo menos 32 caracteres. O segundo segredo é um objeto JSON que associa cada ID de plantonista ao seu código. Compartilhe cada código individualmente.
+3. Implante o Worker e faça um backup do estado atual em arquivo privado. Use a resposta da consulta `action=load` do Apps Script, com as chaves `state` e `version`, para preservar a versão sincronizada.
+4. Com o código administrativo na variável `ESCALA_D1_ADMIN_CODE`, execute `node cloudflare/import.mjs CAMINHO_DO_BACKUP URL_DO_WORKER`. O comando confere todos os dados após o envio e só importa em banco vazio.
+5. Teste login, download e férias antes de publicar a URL do Worker em `cloud-config.js`. Combine um intervalo sem alterações no sistema antigo para capturar o backup final. Após publicar, recarregue as abas abertas da escala e da página de férias.
+
+Os testes de integração do D1 usam SQLite local com Node.js 22. Execute `node --test tests/*.test.cjs`.

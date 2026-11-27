@@ -1,0 +1,12 @@
+name = "escala-evr-api"
+main = "worker.mjs"
+compatibility_date = "2026-05-22"
+workers_dev = true
+
+[vars]
+SITE_ORIGIN = "https://betoengmece.github.io"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "escala-evr"
+database_id = "1984cbf5-fa8d-4fe5-830d-5eddee321428"

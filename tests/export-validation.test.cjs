@@ -119,7 +119,7 @@ test('cloud download failure preserves edits made while waiting', async () => {
   let reject;
   const h = setup();
   Object.assign(h.ctx, {
-    requestCloudState: () => new Promise((_, r) => { reject = r; }),
+    D1_ENDPOINT: "", requestCloudState: () => new Promise((_, r) => { reject = r; }),
     setSyncBusy() {}, updateSyncStatus() {}, renderAll() {},
   });
   vm.runInContext(source.slice(source.indexOf('async function pullFromCloud('), source.indexOf('function closeSyncPasswordDialog(')), h.ctx);

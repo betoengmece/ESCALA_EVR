@@ -1,4 +1,5 @@
-const ENDPOINT = "https://script.google.com/macros/s/AKfycbwBO_8h__5F1PpugzjocJn9DSzOJD50K7EQ3OSRf6zYoKscaFzRV-itFSS9lQhEw3w5mg/exec";
+const D1_ENDPOINT = window.ESCALA_D1_ENDPOINT || "";
+const ENDPOINT = D1_ENDPOINT || "https://script.google.com/macros/s/AKfycbwBO_8h__5F1PpugzjocJn9DSzOJD50K7EQ3OSRf6zYoKscaFzRV-itFSS9lQhEw3w5mg/exec";
 const $ = (id) => document.getElementById(id);
 const admin = new URLSearchParams(location.search).get("admin") === "1";
 let password = "";
@@ -21,14 +22,16 @@ function setBusy(value) {
   if (!value) configureForm();
 }
 async function request(payload) {
-  if (admin) payload = { ...(payload || { action: "restriction-list" }), password };
+  if (admin) payload = { ...(payload || { action: "restriction-list" }), ...(D1_ENDPOINT ? {} : { password }) };
+  if (D1_ENDPOINT && !password) throw new Error("Informe o código de acesso.");
+  const headers = D1_ENDPOINT ? { Authorization: `Bearer ${password}` } : {};
   const response = await fetch(payload ? ENDPOINT : `${ENDPOINT}?action=team&t=${Date.now()}`, payload ? {
-    method: "POST", headers: { "Content-Type": "text/plain;charset=utf-8" }, body: JSON.stringify(payload),
-  } : { cache: "no-store" });
+    method: "POST", headers: { ...headers, "Content-Type": "text/plain;charset=utf-8" }, body: JSON.stringify(payload),
+  } : { cache: "no-store", headers });
   const result = await response.json();
   if (!response.ok || !result.ok) { const error = new Error(result.error || "Não foi possível acessar a nuvem."); error.warning = result.warning; throw error; }
   if (!Array.isArray(result.people) || !Array.isArray(result.vacations)) throw new Error("O acesso da equipe ainda não foi ativado na nuvem. Avise o administrador.");
-  if (admin && (!Array.isArray(result.restrictions) || !Array.isArray(result.holidays))) throw new Error("Atualize a implantação do Apps Script para administrar restrições.");
+  if (admin && (!Array.isArray(result.restrictions) || !Array.isArray(result.holidays))) throw new Error("A nuvem não devolveu os dados de administração das restrições.");
   return result;
 }
 function resetForm() {
@@ -126,7 +129,19 @@ function preview() {
 async function refresh() {
   if (busy || (dirty && !confirm("Descartar a edição e atualizar os dados?"))) return;
   setBusy(true); status("Atualizando...");
-  try { data = await request(); $("admin-login").hidden = true; resetForm(); render(); status("Dados atualizados.", "success"); }
+  try {
+    const updated = await request();
+    if (D1_ENDPOINT && !admin) {
+      if (!updated.people.some((person) => person.id === updated.signedInPersonId)) throw new Error("Este código não está vinculado a um plantonista ativo.");
+      personId = updated.signedInPersonId;
+    }
+    data = updated;
+    $("admin-login").hidden = true;
+    $("admin-password").value = "";
+    resetForm();
+    render();
+    status("Dados atualizados.", "success");
+  }
   catch (error) { status(error.message, "error"); }
   finally { setBusy(false); }
 }
@@ -144,7 +159,19 @@ $("people").addEventListener("click", (event) => {
   if (!button || busy) return;
   personId = button.dataset.person; resetForm(); render();
 });
-$("change-person").onclick = () => { if (!dirty || confirm("Descartar a edição?")) { personId = null; resetForm(); render(); } };
+$("change-person").onclick = () => {
+  if (dirty && !confirm("Descartar a edição?")) return;
+  personId = null;
+  resetForm();
+  if (D1_ENDPOINT && !admin) {
+    password = "";
+    data = { people: [], vacations: [] };
+    $("workspace").hidden = true;
+    $("admin-login").hidden = false;
+    $("admin-password").focus();
+    status("Informe o código de acesso.");
+  } else render();
+};
 $("refresh").onclick = refresh;
 $("cancel").onclick = resetForm;
 $("month").onchange = () => admin ? render() : renderCalendar();
@@ -171,7 +198,17 @@ window.addEventListener("beforeunload", (event) => { if (dirty) { event.preventD
 if (admin) {
   document.title = "Restrições · Escala EVR";
   $("page-label").textContent = "Administração de restrições";
-  $("selection").hidden = true; $("admin-login").hidden = false;
-  status("Acesso administrativo");
-  $("admin-login").onsubmit = (event) => { event.preventDefault(); password = $("admin-password").value; refresh(); };
+}
+if (admin || D1_ENDPOINT) {
+  $("selection").hidden = true;
+  $("admin-login").hidden = false;
+  if (D1_ENDPOINT) {
+    $("admin-password-label").textContent = "Código de acesso";
+    if (!admin) {
+      $("admin-login").querySelector("h1").textContent = "Acessar minhas férias";
+      $("change-person").textContent = "Sair";
+    }
+  }
+  status(admin ? "Acesso administrativo" : "Informe o código de acesso.");
+  $("admin-login").onsubmit = (event) => { event.preventDefault(); password = $("admin-password").value.trim(); refresh(); };
 } else refresh();

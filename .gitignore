@@ -1,2 +1,5 @@
 .DS_Store
 Codex_Mod/
+.escala-evr-private/
+.wrangler/
+cloudflare/.dev.vars*

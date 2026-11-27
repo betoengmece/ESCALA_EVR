@@ -6,9 +6,9 @@ const assert = require('node:assert/strict');
 const root = path.join(__dirname, '..');
 const server = http.createServer((req, res) => {
   const name = new URL(req.url, 'http://localhost').pathname.slice(1);
-  if (!['ferias.html', 'ferias.js', 'ferias.css', 'index.html', 'app.js', 'styles.css', 'legacy-data.js', 'initial-state.js'].includes(name)) { res.writeHead(404); res.end(); return; }
+  if (!['ferias.html', 'ferias.js', 'ferias.css', 'index.html', 'app.js', 'styles.css', 'cloud-config.js', 'legacy-data.js', 'initial-state.js'].includes(name)) { res.writeHead(404); res.end(); return; }
   res.setHeader('Content-Type', name.endsWith('.css') ? 'text/css' : name.endsWith('.js') ? 'text/javascript' : 'text/html');
-  res.end(['legacy-data.js', 'initial-state.js'].includes(name) ? '' : fs.readFileSync(path.join(root, name)));
+  res.end(['legacy-data.js', 'initial-state.js', 'cloud-config.js'].includes(name) ? '' : fs.readFileSync(path.join(root, name)));
 });
 (async () => {
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));

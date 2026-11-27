@@ -224,7 +224,7 @@
         <div>
           <p class="eyebrow">Proteção do envio</p>
           <h2 id="sync-password-title">Enviar para a nuvem</h2>
-          <p>Digite a senha para confirmar o envio desta escala.</p>
+          <p id="sync-password-description">Digite a senha para confirmar o envio desta escala.</p>
         </div>
         <form id="sync-password-form">
           <label>
@@ -234,7 +234,7 @@
           <p id="sync-password-error" class="sync-password-error" role="alert"></p>
           <div class="sync-password-actions">
             <button id="sync-password-cancel" class="dialog-secondary" type="button">Cancelar</button>
-            <button class="primary-action" type="submit">Confirmar envio</button>
+            <button id="sync-password-confirm" class="primary-action" type="submit">Confirmar envio</button>
           </div>
         </form>
       </section>
@@ -250,6 +250,7 @@
 
     <script src="legacy-data.js"></script>
     <script src="initial-state.js"></script>
-    <script src="app.js?v=20261127-2"></script>
+    <script src="cloud-config.js?v=1"></script>
+    <script src="app.js?v=20261127-3"></script>
   </body>
 </html>
