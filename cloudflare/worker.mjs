@@ -208,18 +208,38 @@ async function changeRecord(db, payload, user) {
   throw new RequestError("Outra alteração foi salva ao mesmo tempo. Atualize e tente de novo.", 409);
 }
 
+function publicRestrictions(restrictions) {
+  return restrictions.map(({ id, personId, type, start, end }) => ({
+    id, personId, type: ["Férias", "Curso"].includes(type) ? type : "Outro impedimento", start, end,
+  }));
+}
+
+async function loadSchedule(db, withPrivateDetails) {
+  const { schedule, restrictions, holidays, version, updated_at } = await readState(db);
+  return {
+    ok: true, exists: Boolean(schedule), version, updatedAt: updated_at, restrictionStorage: "independent-v1",
+    state: schedule && {
+      ...schedule,
+      people: withPrivateDetails ? schedule.people : schedule.people.map(({ id, name, baseShift }) => ({ id, name, baseShift })),
+      restrictions: withPrivateDetails ? restrictions : publicRestrictions(restrictions),
+      holidays,
+    },
+  };
+}
+
+async function publicResponse(db, action) {
+  if (action === "public-load") return loadSchedule(db, false);
+  const response = await readRestrictions(db);
+  response.state.restrictions = publicRestrictions(response.state.restrictions);
+  return response;
+}
+
 async function handle(request, env, user) {
   if (request.method === "GET") {
     const action = new URL(request.url).searchParams.get("action");
     if (action === "team") return teamSnapshot(await readState(env.DB), user);
     if (user.admin && action === "restrictions") return readRestrictions(env.DB);
-    if (user.admin && action === "load") {
-      const { schedule, restrictions, holidays, version, updated_at } = await readState(env.DB);
-      return {
-        ok: true, exists: Boolean(schedule), version, updatedAt: updated_at, restrictionStorage: "independent-v1",
-        state: schedule && { ...schedule, restrictions, holidays },
-      };
-    }
+    if (user.admin && action === "load") return loadSchedule(env.DB, true);
     throw new RequestError("Consulta indisponível para este acesso.", 403);
   }
   if (request.method !== "POST") throw new RequestError("Método inválido.", 405);
@@ -252,6 +272,12 @@ export default {
     }
     if (request.method === "OPTIONS") return new Response(null, { status: 204, headers });
     try {
+      if (request.method === "GET") {
+        const action = new URL(request.url).searchParams.get("action");
+        if (action === "public-load" || action === "public-restrictions") {
+          return Response.json(await publicResponse(env.DB, action), { headers });
+        }
+      }
       const user = identity(request, env);
       return Response.json(await handle(request, env, user), { headers });
     } catch (error) {

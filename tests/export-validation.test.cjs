@@ -128,3 +128,27 @@ test('cloud download failure preserves edits made while waiting', async () => {
   reject(new Error('Offline')); await pending;
   assert.equal(h.ctx.state.people[0].name, 'Edited while waiting');
 });
+
+test("D1 downloads without prompting and retains the replaced schedule for undo", async () => {
+  const h = setup();
+  const originalState = JSON.stringify(h.ctx.state);
+  const newState = { ...h.ctx.state, people: [{ id: 'remote', name: 'Da nuvem' }] };
+  Object.assign(h.ctx, {
+    D1_ENDPOINT: 'https://worker.test', undoStack: [],
+    requestCloudState: async () => ({ ok: true, exists: true, version: 3, state: newState }),
+    assertCloudCivilDates() {}, normalizeLoadedState: (value) => value, assertValidLoadedState() {},
+    setSyncBusy() {}, updateSyncStatus() {}, updateUndoButton() {}, renderAll() {}, persistSyncMeta() {}, persistUndoStack() {},
+    pushUndoSnapshot: (value) => h.ctx.undoStack.push(value),
+    saveState: () => true,
+    confirm: () => { throw new Error('O download não deve pedir confirmação.'); },
+  });
+  const start = source.indexOf('async function pullFromCloud(');
+  vm.runInContext(source.slice(start, source.indexOf('function closeSyncPasswordDialog(', start)), h.ctx);
+  await h.ctx.pullFromCloud();
+  assert.equal(h.ctx.state, newState);
+  assert.equal(h.ctx.undoStack[0], originalState);
+  assert.equal(h.ctx.syncMeta.dirty, false);
+  vm.runInContext(source.slice(source.indexOf('function undoLastChange('), source.indexOf('function normalizeLoadedState(')), h.ctx);
+  h.ctx.undoLastChange();
+  assert.equal(JSON.stringify(h.ctx.state), originalState);
+});

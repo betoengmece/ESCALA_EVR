@@ -93,3 +93,16 @@ test("D1 serializes conflicting vacation changes and lets admins manage holidays
   assert.equal(snapshot.holidays[0].name, holiday.note);
   assert.equal((await call("", { ...holiday, action: "restriction-delete", revision: snapshot.holidays[0].revision })).holidays.length, 0);
 });
+
+test("anonymous schedule downloads omit private restriction details and cannot write", async (t) => {
+  const call = await setup(t);
+  const record = { id: "private", personId: "beto", type: "Atestado", start: "2027-01-04", end: "2027-01-05", note: "Private note" };
+  await call("", { action: "import", state: { ...schedule, restrictions: [record], holidays: [] } });
+  const loaded = await call("public-load", null, "");
+  assert.deepEqual(loaded.state.assignments, schedule.assignments);
+  const expected = { id: record.id, personId: record.personId, type: "Outro impedimento", start: record.start, end: record.end };
+  assert.deepEqual(loaded.state.restrictions, [expected]);
+  assert.deepEqual((await call("public-restrictions", null, "")).state, { restrictions: [expected], holidays: [] });
+  assert.deepEqual((await call("load")).state.restrictions, [record]);
+  assert.equal((await call("", { action: "save", state: schedule }, "")).status, 401);
+});

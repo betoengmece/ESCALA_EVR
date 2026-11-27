@@ -50,7 +50,7 @@ A selecao por nome funciona por confianca: nao comprova identidade e permite sel
 
 ## Migração para Cloudflare D1
 
-O Worker em `cloudflare/` fornece a sincronização da escala e a administração de férias e restrições. A consulta de restrições usa uma rota própria. O endereço publicado continua apontando para a planilha enquanto `cloud-config.js` estiver vazio.
+O Worker em `cloudflare/` fornece a sincronização da escala e a administração de férias e restrições. A consulta da escala e de impedimentos usa rotas públicas sem observações internas. Atestados aparecem como outros impedimentos. O envio da escala exige código administrativo, e a página de férias continua usando os códigos individuais. O endereço publicado continua apontando para a planilha enquanto `cloud-config.js` estiver vazio.
 
 1. Crie um banco D1 dedicado, copie o ID para `cloudflare/wrangler.toml` e aplique a migração com `wrangler d1 migrations apply escala-evr --remote --config cloudflare/wrangler.toml`.
 2. Configure os segredos `ADMIN_ACCESS_CODE` e `TEAM_ACCESS_CODES` no Worker. Use códigos aleatórios distintos de pelo menos 32 caracteres. O segundo segredo é um objeto JSON que associa cada ID de plantonista ao seu código. Compartilhe cada código individualmente.

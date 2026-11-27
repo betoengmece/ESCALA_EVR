@@ -1,4 +1,4 @@
-const APP_VERSION = "2026.11.27.3";
+const APP_VERSION = "2026.11.27.4";
 const versionLabel = document.getElementById("app-version");
 if (versionLabel) versionLabel.textContent = `v${APP_VERSION}`;
 
@@ -67,7 +67,6 @@ let restrictionFilterValue = "active";
 let restrictionPersonFilterValue = "all";
 let rotationStartMonth = monthKey();
 let pendingSyncForce = false;
-let pendingSyncDownload = false;
 
 const els = {
   tabs: document.querySelectorAll(".tab-button"),
@@ -228,13 +227,15 @@ function removeInternalStorageBackups(aggressive = false) {
   removableKeys.forEach((key) => localStorage.removeItem(key));
 }
 
-function writePrimaryState(nextRawState) {
+function writePrimaryState(nextRawState, { preserveUndo = false } = {}) {
   try {
     localStorage.setItem(STORAGE_KEY, nextRawState);
     return true;
   } catch (error) {
-    undoStack = [];
-    localStorage.removeItem(UNDO_STORAGE_KEY);
+    if (!preserveUndo) {
+      undoStack = [];
+      localStorage.removeItem(UNDO_STORAGE_KEY);
+    }
     removeInternalStorageBackups(false);
   }
 
@@ -259,7 +260,7 @@ function saveState(options = {}) {
   const previousRawState = localStorage.getItem(STORAGE_KEY);
   const shouldKeepUndo = !options.skipUndo && previousRawState && previousRawState !== nextRawState;
   if (shouldKeepUndo) pushUndoSnapshot(previousRawState);
-  const saved = writePrimaryState(nextRawState);
+  const saved = writePrimaryState(nextRawState, options);
   if (saved && shouldKeepUndo) persistUndoStack();
   if (saved && !options.skipSyncDirty && previousRawState !== nextRawState) markSyncDirty();
   updateUndoButton();
@@ -2974,7 +2975,7 @@ function setSyncBusy(isBusy) {
 function d1RequestHeaders() {
   if (!D1_ENDPOINT) return {};
   const code = sessionStorage.getItem(D1_SESSION_KEY);
-  if (!code) throw new Error("Clique em Baixar da nuvem para informar o código de acesso.");
+  if (!code) throw new Error("Informe o código administrativo para enviar a escala.");
   return { Authorization: `Bearer ${code}` };
 }
 
@@ -2982,13 +2983,11 @@ async function requestCloudState(action = "load") {
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), D1_ENDPOINT ? 20000 : 10000);
   try {
-    const response = await fetch(`${SYNC_ENDPOINT}?action=${D1_ENDPOINT ? action : "load"}&t=${Date.now()}`, {
+    const response = await fetch(`${SYNC_ENDPOINT}?action=${D1_ENDPOINT ? `public-${action}` : "load"}&t=${Date.now()}`, {
       method: "GET",
       cache: "no-store",
-      headers: d1RequestHeaders(),
       signal: controller.signal,
     });
-    if (D1_ENDPOINT && response.status === 401) sessionStorage.removeItem(D1_SESSION_KEY);
     const data = await readCloudJson(response);
     if (!response.ok) throw new Error(data.error || `Erro HTTP ${response.status}`);
     if (!data.ok) throw new Error(data.error || "Resposta inválida da nuvem.");
@@ -3079,10 +3078,6 @@ function assertCloudCivilDates(cloudState) {
 }
 
 async function pullFromCloud() {
-  if (D1_ENDPOINT && !sessionStorage.getItem(D1_SESSION_KEY)) {
-    openSyncPasswordDialog(false, true);
-    return;
-  }
   let previousState = null;
   let previousSyncMeta = null;
   try {
@@ -3095,17 +3090,22 @@ async function pullFromCloud() {
       return;
     }
     assertCloudCivilDates(data.state);
-    const hasLocalDraft = syncMeta.dirty || (D1_ENDPOINT && !syncMeta.version
-      && loadSyncMeta("escala-evr-sync-meta-v1").dirty);
-    if (hasLocalDraft && !confirm("Existem alterações locais ainda não enviadas. Baixar da nuvem vai substituir este navegador. Continuar?")) {
+    if (!D1_ENDPOINT && syncMeta.dirty && !confirm("Existem alterações locais ainda não enviadas. Baixar da nuvem vai substituir este navegador. Continuar?")) {
       updateSyncStatus();
       return;
     }
-    const previousRawState = localStorage.getItem(STORAGE_KEY);
+    const previousRawState = JSON.stringify(state);
     const restoredState = normalizeLoadedState(data.state);
     assertValidLoadedState(restoredState);
-    previousState = structuredClone(state);
+    previousState = state;
     previousSyncMeta = { ...syncMeta };
+    if (previousRawState !== JSON.stringify(restoredState)) {
+      pushUndoSnapshot(previousRawState);
+      persistUndoStack();
+      if (undoStack.at(-1) !== previousRawState) {
+        throw new Error("O navegador ficou sem espaço para guardar a escala anterior em Desfazer.");
+      }
+    }
     state = restoredState;
     syncMeta = {
       version: Number(data.version || 0),
@@ -3114,9 +3114,9 @@ async function pullFromCloud() {
       dirty: false,
     };
     renderAll();
-    if (previousRawState) pushUndoSnapshot(previousRawState);
-    persistUndoStack();
-    saveState({ skipUndo: true, skipSyncDirty: true });
+    if (!saveState({ skipUndo: true, skipSyncDirty: true, preserveUndo: true })) {
+      throw new Error("Não foi possível gravar a escala baixada.");
+    }
     persistSyncMeta();
     alert("Escala baixada da nuvem com sucesso.");
   } catch (error) {
@@ -3140,17 +3140,13 @@ function closeSyncPasswordDialog() {
   els.syncPasswordForm?.reset();
   if (els.syncPasswordError) els.syncPasswordError.textContent = "";
   pendingSyncForce = false;
-  pendingSyncDownload = false;
 }
 
-function openSyncPasswordDialog(force = false, download = false) {
+function openSyncPasswordDialog(force = false) {
   if (!els.syncPasswordModal) return;
   pendingSyncForce = force;
-  pendingSyncDownload = download;
   if (D1_ENDPOINT) {
-    document.getElementById("sync-password-title").textContent = download ? "Baixar da nuvem" : "Enviar para a nuvem";
     document.getElementById("sync-password-description").textContent = "Informe o código de acesso administrativo.";
-    document.getElementById("sync-password-confirm").textContent = download ? "Baixar escala" : "Confirmar envio";
   }
   els.syncPasswordForm?.reset();
   if (els.syncPasswordError) els.syncPasswordError.textContent = "";
@@ -3236,6 +3232,7 @@ async function pushToCloud(force = false, authorized = false) {
       }),
     });
     const data = await readCloudJson(response);
+    if (D1_ENDPOINT && response.status === 401) sessionStorage.removeItem(D1_SESSION_KEY);
     if (data.conflict) {
       setSyncBusy(false);
       updateSyncStatus(`Nuvem: conflito v${data.currentVersion}`, "error");
@@ -4161,11 +4158,9 @@ els.syncPasswordForm?.addEventListener("submit", (event) => {
     return;
   }
   const force = pendingSyncForce;
-  const download = pendingSyncDownload;
   if (D1_ENDPOINT) sessionStorage.setItem(D1_SESSION_KEY, els.syncPassword.value.trim());
   closeSyncPasswordDialog();
-  if (download) pullFromCloud();
-  else pushToCloud(force, true);
+  pushToCloud(force, true);
 });
 document.addEventListener("keydown", (event) => {
   if (event.key === "Escape" && !els.syncPasswordModal?.hidden) closeSyncPasswordDialog();
